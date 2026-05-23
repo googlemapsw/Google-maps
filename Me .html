@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no"/>
+  <title>SafeHer — SOS</title>
+
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+
+  <!-- Google Identity Services (one-tap / Sign-in with Google) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,400;0,600;0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
+
+  <style>
+    :root {
+      --bg: #faf9f7;
+      --text: #1a1a1a;
+      --muted: #999;
+      --sos: #e8362a;
+      --sos-glow: rgba(232,54,42,0.25);
+      --green: #2a7a4b;
+      --green-bg: #edf7f1;
+      --card: #fff;
+      --border: #eeecea;
+      --surface: #f4f3f1;
+    }
+
+    * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+    html,body { height:100%; background:var(--bg); color:var(--text); font-family:'DM Sans',sans-serif; overflow:hidden; }
+
+    /* ── SCREENS ── */
+    .screen {
+      position:fixed; inset:0;
+      display:flex; flex-direction:column;
+      align-items:center; justify-content:center;
+      padding:32px 28px; text-align:center;
+      opacity:0; pointer-events:none;
+      transition:opacity 0.35s ease;
+    }
+    .screen.active { opacity:1; pointer-events:all; }
+
+    /* LOADING */
+    #loadingScreen .spinner {
+      width:44px; height:44px;
+      border:3px solid #eee; border-top-color:var(--sos);
+      border-radius:50%; animation:spin 0.7s linear infinite;
+      margin-bottom:20px;
+    }
+    #loadingScreen p { font-size:14px; color:var(--muted); }
+    @keyframes spin { to { transform:rotate(360deg); } }
+
+    /* EXPIRED */
+    #expiredScreen .icon { font-size:52px; margin-bottom:16px; }
+    #expiredScreen h2 { font-family:'Fraunces',serif; font-size:22px; margin-bottom:8px; color:#c0271c; }
+    #expiredScreen p  { font-size:13px; color:var(--muted); line-height:1.7; }
+
+    /* SUCCESS */
+    #successScreen .big-icon { font-size:64px; margin-bottom:20px; animation:pop 0.5s cubic-bezier(0.22,1,0.36,1); }
+    @keyframes pop { from{transform:scale(0.5);opacity:0} to{transform:scale(1);opacity:1} }
+    #successScreen h2 { font-family:'Fraunces',serif; font-size:24px; color:var(--green); margin-bottom:10px; }
+    #successScreen p  { font-size:13px; color:var(--muted); line-height:1.7; }
+    .closing-bar { width:200px; height:4px; background:#eee; border-radius:2px; margin:24px auto 0; overflow:hidden; }
+    .closing-bar-inner { height:100%; background:var(--green); width:0; animation:fillBar 3s linear forwards; }
+    @keyframes fillBar { to { width:100%; } }
+
+    /* DENIED */
+    #deniedScreen .icon { font-size:52px; margin-bottom:16px; }
+    #deniedScreen h2 { font-family:'Fraunces',serif; font-size:20px; margin-bottom:8px; }
+    #deniedScreen p  { font-size:13px; color:var(--muted); line-height:1.7; }
+
+    /* ── STEP OVERLAY ── */
+    .overlay {
+      position:fixed; inset:0;
+      background:rgba(0,0,0,0.45);
+      backdrop-filter:blur(6px);
+      display:flex; align-items:flex-end; justify-content:center;
+      z-index:100; opacity:0; pointer-events:none;
+      transition:opacity 0.3s ease;
+    }
+    .overlay.open { opacity:1; pointer-events:all; }
+
+    .popup {
+      background:var(--card);
+      border-radius:28px 28px 0 0;
+      padding:12px 24px 48px;
+      width:100%; max-width:480px;
+      transform:translateY(100%);
+      transition:transform 0.4s cubic-bezier(0.22,1,0.36,1);
+    }
+    .overlay.open .popup { transform:translateY(0); }
+
+    .handle { width:36px; height:4px; background:#e0dedd; border-radius:2px; margin:0 auto 24px; }
+    .popup-icon { font-size:48px; margin-bottom:14px; }
+    .popup h2 { font-family:'Fraunces',serif; font-size:21px; font-weight:600; margin-bottom:10px; line-height:1.3; }
+    .popup .desc { font-size:13px; color:var(--muted); line-height:1.8; margin-bottom:24px; }
+    .popup .desc strong { color:var(--text); }
+
+    /* STEP INDICATOR */
+    .steps { display:flex; align-items:center; gap:6px; justify-content:center; margin-bottom:24px; }
+    .step-dot {
+      width:28px; height:4px; border-radius:2px;
+      background:var(--border); transition:background 0.3s;
+    }
+    .step-dot.active { background:var(--sos); }
+    .step-dot.done   { background:var(--green); }
+
+    /* GOOGLE SIGN-IN */
+    .google-btn {
+      width:100%; padding:17px 20px;
+      background:#fff; border:2px solid #e0dedd;
+      border-radius:16px; cursor:pointer;
+      display:flex; align-items:center; justify-content:center; gap:12px;
+      font-family:'DM Sans',sans-serif; font-size:15px; font-weight:500;
+      transition:border-color 0.2s, box-shadow 0.2s;
+      box-shadow:0 2px 8px rgba(0,0,0,0.06);
+    }
+    .google-btn:hover { border-color:#4285F4; box-shadow:0 4px 16px rgba(66,133,244,0.15); }
+    .google-btn:active { transform:scale(0.98); }
+    .google-icon { width:22px; height:22px; }
+
+    /* EMAIL DISPLAY */
+    .email-chip {
+      display:flex; align-items:center; gap:10px;
+      background:var(--surface); border:1px solid var(--border);
+      border-radius:50px; padding:10px 16px 10px 10px;
+      margin-bottom:16px;
+    }
+    .email-avatar {
+      width:32px; height:32px; border-radius:50%;
+      background:linear-gradient(135deg,#4285F4,#34a853);
+      display:grid; place-items:center;
+      color:#fff; font-size:14px; font-weight:600; flex-shrink:0;
+    }
+    .email-info { text-align:left; }
+    .email-name { font-size:13px; font-weight:500; }
+    .email-addr { font-size:11px; color:var(--muted); }
+
+    /* ALLOW LOCATION BUTTON */
+    .btn-allow {
+      width:100%; padding:18px;
+      background:var(--sos); color:white; border:none;
+      border-radius:16px; font-family:'Fraunces',serif;
+      font-size:18px; font-weight:600; cursor:pointer;
+      box-shadow:0 6px 24px var(--sos-glow);
+      transition:transform 0.15s;
+      display:flex; align-items:center; justify-content:center; gap:10px;
+    }
+    .btn-allow:active { transform:scale(0.97); }
+    .btn-allow:disabled { opacity:0.5; cursor:not-allowed; }
+
+    .btn-deny {
+      width:100%; padding:14px; margin-top:10px;
+      background:transparent; color:var(--muted); border:1.5px solid var(--border);
+      border-radius:14px; font-size:14px; cursor:pointer;
+      transition:background 0.15s;
+    }
+    .btn-deny:active { background:#f0efed; }
+
+    .privacy-note {
+      display:flex; align-items:flex-start; gap:8px;
+      margin-top:14px; padding:12px 14px;
+      background:#f5f4f2; border-radius:12px; text-align:left;
+    }
+    .privacy-note p { font-size:11px; color:var(--muted); line-height:1.6; }
+
+    /* SPINNER INLINE */
+    .inline-spinner {
+      display:inline-block;
+      width:16px; height:16px;
+      border:2px solid rgba(255,255,255,0.4);
+      border-top-color:#fff;
+      border-radius:50%; animation:spin 0.7s linear infinite;
+      vertical-align:middle;
+    }
+  </style>
+</head>
+<body>
+
+<!-- LOADING -->
+<div class="screen active" id="loadingScreen">
+  <div class="spinner"></div>
+  <p>Link verify हो रही है…</p>
+</div>
+
+<!-- EXPIRED -->
+<div class="screen" id="expiredScreen">
+  <div class="icon">🔒</div>
+  <h2>Link Expired हो गई</h2>
+  <p>यह link पहले ही use हो चुकी है<br>या valid नहीं है।<br><br>Operator से नई link माँगें।</p>
+</div>
+
+<!-- SUCCESS -->
+<div class="screen" id="successScreen">
+  <div class="big-icon">✅</div>
+  <h2>Location Save हो गई!</h2>
+  <p>आपकी location safely record हो गई।<br>यह page अपने आप बंद हो जाएगा।</p>
+  <div class="closing-bar"><div class="closing-bar-inner"></div></div>
+</div>
+
+<!-- DENIED -->
+<div class="screen" id="deniedScreen">
+  <div class="icon">🚫</div>
+  <h2>Location नहीं मिली</h2>
+  <p>आपने allow नहीं किया।<br>Safety के लिए allow करना ज़रूरी है।</p>
+</div>
+
+<!-- ─── STEP 1: Google Sign-in ─── -->
+<div class="overlay" id="overlayStep1">
+  <div class="popup">
+    <div class="handle"></div>
+
+    <div class="steps">
+      <div class="step-dot active" id="dot1"></div>
+      <div class="step-dot" id="dot2"></div>
+    </div>
+
+    <div class="popup-icon">🔐</div>
+    <h2>पहले Google से verify करें</h2>
+    <p class="desc">
+      यह <strong>SafeHer Safety System</strong> है।<br>
+      पहले अपनी Google ID से confirm करें —<br>
+      ताकि आपकी identity secure रहे।
+    </p>
+
+    <button class="google-btn" id="googleSignInBtn" onclick="startGoogleSignIn()">
+      <!-- Google SVG icon -->
+      <svg class="google-icon" viewBox="0 0 24 24">
+        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/>
+        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+      </svg>
+      Google से Sign in करें
+    </button>
+
+    <!-- Hidden Google One Tap container -->
+    <div id="g_id_onload"
+         data-client_id="YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com"
+         data-callback="handleGoogleCredential"
+         data-auto_prompt="false">
+    </div>
+    <div id="g_id_signin" style="display:none"
+         data-type="standard"
+         data-size="large">
+    </div>
+
+    <div class="privacy-note" style="margin-top:16px">
+      <span>🔒</span>
+      <p>आपकी email ID सिर्फ authorized operator को दिखेगी। Google password कभी नहीं माँगेंगे।</p>
+    </div>
+  </div>
+</div>
+
+<!-- ─── STEP 2: Location Allow ─── -->
+<div class="overlay" id="overlayStep2">
+  <div class="popup">
+    <div class="handle"></div>
+
+    <div class="steps">
+      <div class="step-dot done" id="dot1b"></div>
+      <div class="step-dot active" id="dot2b"></div>
+    </div>
+
+    <div class="popup-icon">📍</div>
+    <h2>अब Location Allow करें</h2>
+
+    <!-- Verified email chip will appear here -->
+    <div class="email-chip" id="emailChip" style="display:none">
+      <div class="email-avatar" id="emailAvatar">?</div>
+      <div class="email-info">
+        <div class="email-name" id="emailName">—</div>
+        <div class="email-addr" id="emailAddr">—</div>
+      </div>
+    </div>
+
+    <p class="desc">
+      Google से verify हो गया! ✅<br>
+      अब <strong>Allow</strong> करें ताकि आपकी<br>
+      location safely record हो जाए।
+    </p>
+
+    <button class="btn-allow" id="allowBtn" onclick="handleAllow()">
+      📍 Allow — Location Share करें
+    </button>
+    <button class="btn-deny" onclick="handleDeny()">Not Allow</button>
+
+    <div class="privacy-note">
+      <span>🔒</span>
+      <p>आपकी location सिर्फ authorized operator को जाएगी। किसी और को नहीं।</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ── FIREBASE ──
+  firebase.initializeApp({
+    apiKey: "AIzaSyAwv3Mw0cJ1nvV7RJp_9Nf355T805JbZSk",
+    authDomain: "maphh-905e5.firebaseapp.com",
+    databaseURL: "https://maphh-905e5-default-rtdb.firebaseio.com",
+    projectId: "maphh-905e5",
+    storageBucket: "maphh-905e5.firebasestorage.app",
+    messagingSenderId: "142979431820",
+    appId: "1:142979431820:web:714620c832d174eac86aa9"
+  });
+
+  const rtdb      = firebase.database();
+  const firestore = firebase.firestore();
+
+  const params = new URLSearchParams(location.search);
+  const token  = params.get('token');
+
+  let userEmail = '';
+  let userName  = '';
+
+  // ── SHOW SCREEN ──
+  function show(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    // Close all overlays
+    document.querySelectorAll('.overlay').forEach(o => o.classList.remove('open'));
+  }
+
+  function openOverlay(id) {
+    document.querySelectorAll('.overlay').forEach(o => o.classList.remove('open'));
+    document.getElementById(id).classList.add('open');
+  }
+
+  // ── VERIFY TOKEN ──
+  async function verifyToken() {
+    if (!token) { show('expiredScreen'); return; }
+
+    try {
+      const snap = await rtdb.ref(`sos_tokens/${token}`).once('value');
+      const data = snap.val();
+
+      if (!data || data.used === true) {
+        show('expiredScreen');
+        return;
+      }
+
+      // Valid → Step 1: Google Sign-in
+      document.getElementById('loadingScreen').classList.remove('active');
+      openOverlay('overlayStep1');
+
+    } catch(e) {
+      show('expiredScreen');
+    }
+  }
+
+  // ── GOOGLE SIGN-IN ──
+  function startGoogleSignIn() {
+    const btn = document.getElementById('googleSignInBtn');
+    btn.disabled = true;
+    btn.innerHTML = `<span class="inline-spinner"></span> &nbsp;Loading…`;
+
+    // Trigger Google One Tap / FedCM
+    google.accounts.id.initialize({
+      client_id: 'YOUR_GOOGLE_CLIENT_ID.apps.googleusercontent.com', // ← Replace
+      callback: handleGoogleCredential,
+      auto_select: false,
+      cancel_on_tap_outside: false,
+    });
+
+    google.accounts.id.prompt((notification) => {
+      if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+        // Fallback: show button-based flow
+        google.accounts.id.renderButton(
+          document.getElementById('g_id_signin'),
+          { theme:'outline', size:'large', width:340 }
+        );
+        document.getElementById('g_id_signin').style.display = 'block';
+        btn.style.display = 'none';
+      }
+    });
+  }
+
+  // ── GOOGLE CREDENTIAL CALLBACK ──
+  function handleGoogleCredential(response) {
+    // Decode JWT payload (no verification needed on client — server-side is secure)
+    const payload = parseJwt(response.credential);
+    userEmail = payload.email || '';
+    userName  = payload.name  || payload.given_name || 'User';
+    const pic = payload.picture || '';
+
+    // Show email chip in Step 2
+    document.getElementById('emailChip').style.display = 'flex';
+    document.getElementById('emailAvatar').textContent  = userName.charAt(0).toUpperCase();
+    document.getElementById('emailName').textContent    = userName;
+    document.getElementById('emailAddr').textContent    = userEmail;
+
+    // Move to Step 2
+    openOverlay('overlayStep2');
+  }
+
+  function parseJwt(token) {
+    try {
+      const base64 = token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+      return JSON.parse(atob(base64));
+    } catch { return {}; }
+  }
+
+  // ── ALLOW LOCATION ──
+  function handleAllow() {
+    const btn = document.getElementById('allowBtn');
+    btn.innerHTML = `<span class="inline-spinner"></span> &nbsp;Location ले रहे हैं…`;
+    btn.disabled = true;
+
+    if (!navigator.geolocation) {
+      btn.textContent = '❌ GPS नहीं है';
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        document.getElementById('overlayStep2').classList.remove('open');
+        show('successScreen');
+
+        const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+        await saveAndExpire(lat, lng, accuracy);
+
+        setTimeout(() => {
+          try { window.close(); } catch(e) {}
+          document.body.innerHTML = '';
+          document.title = '';
+        }, 3000);
+      },
+      () => {
+        document.getElementById('overlayStep2').classList.remove('open');
+        show('deniedScreen');
+        rtdb.ref(`sos_tokens/${token}`).update({
+          used: true, deniedAt: firebase.database.ServerValue.TIMESTAMP
+        });
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 5000 }
+    );
+  }
+
+  // ── DENY ──
+  function handleDeny() {
+    document.getElementById('overlayStep2').classList.remove('open');
+    show('deniedScreen');
+    rtdb.ref(`sos_tokens/${token}`).update({ used: true, denied: true });
+  }
+
+  // ── SAVE ──
+  async function saveAndExpire(lat, lng, accuracy) {
+    const sid     = 'sos_' + Date.now();
+    const mapsUrl = `https://maps.google.com/?q=${lat},${lng}`;
+
+    // Token expire
+    await rtdb.ref(`sos_tokens/${token}`).update({
+      used:   true,
+      usedAt: firebase.database.ServerValue.TIMESTAMP
+    });
+
+    // Get person name from token
+    const snap = await rtdb.ref(`sos_tokens/${token}`).once('value');
+    const tokenData = snap.val() || {};
+
+    const payload = {
+      latitude:   lat,
+      longitude:  lng,
+      accuracy:   Math.round(accuracy),
+      mapsLink:   mapsUrl,
+      token:      token,
+      sessionId:  sid,
+      email:      userEmail,
+      personName: tokenData.personName || userName || 'Unknown',
+      userName:   userName,
+      timestamp:  new Date().toISOString(),
+      savedAt:    firebase.database.ServerValue.TIMESTAMP,
+      placeName:  '—'
+    };
+
+    await Promise.all([
+      rtdb.ref(`sos_alerts/${sid}`).set(payload),
+      firestore.collection('sos_alerts').doc(sid).set({
+        ...payload,
+        savedAt: firebase.firestore.FieldValue.serverTimestamp()
+      })
+    ]);
+
+    // Background reverse geocode
+    getDetailedPlace(lat, lng).then(place => {
+      const upd = { placeName: place.shortName, roadArea: place.roadArea, fullAddress: place.fullAddress };
+      rtdb.ref(`sos_alerts/${sid}`).update(upd);
+      firestore.collection('sos_alerts').doc(sid).update(upd);
+    });
+  }
+
+  // ── REVERSE GEOCODE ──
+  async function getDetailedPlace(lat, lng) {
+    try {
+      const res  = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18&addressdetails=1`,
+        { headers:{ 'User-Agent':'SafeHer/1.0' } }
+      );
+      const data = await res.json();
+      const a    = data.address || {};
+      const locality = a.amenity || a.building || a.road || a.neighbourhood || a.suburb || a.village || a.town || '';
+      const city     = a.city || a.district || a.county || '';
+      const state    = a.state || '';
+      const roadArea = [a.road, a.neighbourhood || a.suburb].filter(Boolean).join(', ');
+      const shortName= [locality, city, state].filter(Boolean).join(', ');
+      return { shortName: shortName || 'Location मिली', roadArea, fullAddress: data.display_name || shortName };
+    } catch {
+      return { shortName:'Location मिली', roadArea:'', fullAddress:'' };
+    }
+  }
+
+  // ── START ──
+  verifyToken();
+</script>
+</body>
+</html>
